@@ -342,13 +342,8 @@ V['lf-bulk'] = async (box, alive) => {
     <p class="hint"><a href="#" id="bkTpl">Download the Excel template</a> (Company Name, Google Profile Link).</p>
    </section>
    <section class="card lf-form"><div class="card-h"><span class="stepno">2</span><h2>Tag &amp; filter</h2></div>
-    <div class="field full" style="margin-bottom:14px"><label for="bkTag"><span class="lf-up" style="margin-right:6px"><span class="ms">upload</span>Uploaded</span>Tag for this upload</label><input class="inp" id="bkTag" maxlength="60" value="${esc(store.get('bkTag', 'Manual upload'))}" placeholder="e.g. Shibili’s Al Quoz list"><small>Uploaded businesses are your manual finds. They get an <b>Uploaded</b> badge in Results, can be filtered, and are listed first.</small></div>
-    <p class="hint" style="margin:-6px 0 14px">Set these to reject businesses outside your target industry or city.</p>
-    <div class="fields"><div class="field full"><label for="bkInd">Industry</label><select class="inp" id="bkInd"><option value="">Any industry</option>${s.industries.map(i => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('')}</select></div>
-    <div class="field"><label for="bkCity">City</label><input class="inp" id="bkCity" list="bkCities" placeholder="Any"><datalist id="bkCities">${CITIES.map(c => `<option>${c}</option>`).join('')}</datalist></div>
-    <div class="field"><label for="bkCountry">Country</label><input class="inp" id="bkCountry" value="${esc(s.defaultCountry)}"></div></div>
+    <div class="field full" style="margin-bottom:14px"><label for="bkTag">Tag name for this upload</label><input class="inp" id="bkTag" maxlength="60" value="${esc(store.get('bkTag', 'Manual upload'))}" placeholder="e.g. Shibili’s Al Quoz list"><small>Uploaded businesses are your manual finds. They get an <b>Uploaded</b> badge in Results, can be filtered, and are listed first.</small></div>
     <div class="lf-go"><button class="btn filled rp" id="bkGo"><span class="ms">fact_check</span>Check this list</button></div>
-    ${admin() ? `<details class="lfx" style="margin-top:18px"><summary><span class="ms">history</span>Earlier Comet HQ list<span class="ms chev">expand_more</span></summary><div class="in"><p class="hint" style="margin:0">Re-check the businesses from the first version of the app, if that list is on this computer.</p><button class="btn outline sm rp" id="bkLegacy" style="align-self:flex-start">Import and re-check</button></div></details>` : ''}
    </section>
   </div>
   <section class="card" style="margin-top:16px" ${cur ? `id="lfJobPanel" data-lfjob="${esc(cur.id)}"` : 'id="bkPanel" hidden'}>${cur ? jobPanel(cur) : ''}</section>`;
@@ -389,7 +384,7 @@ V['lf-bulk'] = async (box, alive) => {
     const text = $('#bkPaste').value.trim();
     if (!parsed && !text) return warn('Choose a file or paste some businesses first');
     const tag = $('#bkTag').value.trim() || 'Manual upload'; store.set('bkTag', tag);
-    start({ rows: parsed || [], text, fileName: fileName || 'Pasted list', tag, industryId: $('#bkInd').value, city: $('#bkCity').value.trim(), country: $('#bkCountry').value.trim() });
+    start({ rows: parsed || [], text, fileName: fileName || 'Pasted list', tag });
   };
   $('#bkLegacy') && ($('#bkLegacy').onclick = async () => { if (await confirmBox('Re-check the earlier list?', 'Businesses already in Telescope are skipped as duplicates.', 'Start')) { try { const j = await api('lf_bulk_legacy', {}); LF.jobs.unshift(j); LF.kick(); render.full = true; render(); } catch (x) { fail(x); } } });
   bindJobPanel(box);

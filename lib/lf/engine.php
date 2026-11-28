@@ -330,11 +330,12 @@ function lf_resolve_google(array &$row, string $key, array $p, callable $log): ?
       if (!empty($ref['placeId'])) return lf_google_block(lf_place_details($key, $ref['placeId']));
       if (!empty($ref['name']) && empty($row['name'])) $row['name'] = $ref['name'];
     }
-    $where = implode(', ', array_filter([($row['city'] ?? '') ?: $p['city'], ($row['country'] ?? '') ?: $p['country']], 'strlen'));
+    $country = ($row['country'] ?? '') ?: (($p['country'] ?? '') ?: (string) (lf_settings()['defaultCountry'] ?? ''));   // look up within the default country; this does not reject anything
+    $where = implode(', ', array_filter([($row['city'] ?? '') ?: $p['city'], $country], 'strlen'));
     $domain = lf_domain_of($row['website'] ?? '');
     $query = !empty($row['name']) ? $row['name'] . ($where ? ' ' . $where : '') : $domain;
     if ($query === '') return null;
-    $r = lf_text_search($key, ['textQuery' => $query, 'pageSize' => 5, 'regionCode' => lf_region_code(($row['country'] ?? '') ?: $p['country'])]);
+    $r = lf_text_search($key, ['textQuery' => $query, 'pageSize' => 5, 'regionCode' => lf_region_code($country)]);
     $best = null; $bestKey = null;
     foreach ($r['places'] as $pl) {
       $sim = !empty($row['name']) ? lf_name_similarity($row['name'], $pl['displayName']['text'] ?? '') : 0;
