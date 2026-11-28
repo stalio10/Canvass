@@ -40,6 +40,25 @@ const jobErrorText = j => LF.health?.placesKey && /Google Places API key is not 
   ? 'This search started before the Google Places key was saved. Start a new search to test the connection.'
   : friendlyJobError(j.error);
 const store = { get(k, d) { try { const v = localStorage.getItem('lf_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem('lf_' + k, JSON.stringify(v)); } catch { } } };
+/** What's missing in an uploaded sheet (shown before importing; the import still goes ahead). */
+function uploadWarnings(rows) {
+  const out = []; if (!rows || !rows.length) return out;
+  const norm = h => String(h || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const head = rows[0].map(norm);
+  const NAME = ['company', 'companyname', 'business', 'businessname', 'name', 'tradename', 'organisation', 'organization'];
+  const LINK = ['googleprofilelink', 'googleprofile', 'profilelink', 'googlebusinessprofile', 'googlebusinessprofilelink', 'gbplink', 'googlemapslink', 'mapslink', 'googlemaps', 'mapsurl', 'gmb', 'googlebusiness', 'maplink'];
+  const ni = head.findIndex(h => NAME.includes(h)), li = head.findIndex(h => LINK.includes(h));
+  if (ni < 0 && li < 0) { out.push('No "Company Name" or "Google Profile Link" heading found. Each line is read as a name, website or Google link.'); return out; }
+  if (ni < 0) out.push('No "Company Name" column. Names will come from the Google profiles.');
+  if (li < 0) out.push('No "Google Profile Link" column. Each business will be searched on Google by its name.');
+  const extra = rows[0].filter((h, i) => String(h).trim() && i !== ni && i !== li); if (extra.length) out.push(`Extra columns will be ignored: ${extra.slice(0, 6).join(', ')}${extra.length > 6 ? '…' : ''}.`);
+  const body = rows.slice(1).filter(r => r.some(v => String(v).trim()));
+  const noName = ni < 0 ? 0 : body.filter(r => !String(r[ni] ?? '').trim()).length, noLink = li < 0 ? 0 : body.filter(r => !String(r[li] ?? '').trim()).length;
+  if (noName) out.push(`${noName} row${noName === 1 ? '' : 's'} without a company name.`);
+  if (noLink) out.push(`${noLink} row${noLink === 1 ? '' : 's'} without a Google Profile Link.`);
+  return out;
+}
+const upBadge = u => u ? `<span class="lf-up" title="Uploaded manually${u.tag ? ': ' + esc(u.tag) : ''}${u.file ? ' (' + esc(u.file) + ')' : ''}"><span class="ms">upload</span>${esc(u.tag && u.tag !== 'Manual upload' ? u.tag : 'Uploaded')}</span>` : '';
 function bars(obj, { limit = 8, color, href } = {}) {
   const e = Object.entries(obj || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, limit);
   if (!e.length) return '<div class="empty" style="padding:18px"><span class="ms">bar_chart</span>Nothing to show yet</div>';
@@ -205,6 +224,7 @@ function jobPanel(j) {
    ${r ? `<button class="btn outline sm rp" data-lfstop="${esc(j.id)}" ${j.cancelRequested ? 'disabled' : ''}><span class="ms">stop_circle</span>${j.cancelRequested ? 'Stopping…' : 'Stop'}</button>` : `<button class="btn tonal sm rp" data-lfjobres="${esc(j.id)}"><span class="ms">fact_check</span>See results</button>`}</div>
    <div class="lf-prog ${r && !p.total ? 'ind' : ''}"><i style="width:${pct}%"></i></div>
    <div class="lf-counts">${countsPills(j.counts)}</div>
+    ${(j.params?.warnings || []).length ? `<div class="lf-note warn"><span class="ms">warning</span><div><b>Imported with warnings</b><ul class="lf-reasons" style="margin-top:4px">${j.params.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div></div>` : ''}
     ${j.error ? `<div class="lf-note ${LF.health?.placesKey && /Google Places API key is not configured/i.test(String(j.error)) ? 'warn' : 'bad'}"><span class="ms">${LF.health?.placesKey && /Google Places API key is not configured/i.test(String(j.error)) ? 'info' : 'error'}</span><div>${esc(jobErrorText(j))}</div></div>` : ''}${j.note ? `<div class="lf-note warn"><span class="ms">info</span><div>${esc(j.note)}</div></div>` : ''}
    ${r && !(LF.worker && LF.worker.background) ? `<p class="hint" style="margin:0"><span class="ms" style="font-size:15px;vertical-align:-3px">info</span> Keep Comet HQ open in a tab until this finishes${S.view.startsWith('lf-') ? '' : ''}. You can use other pages meanwhile.</p>` : ''}
    ${j.log ? `<details class="lfx" ${r ? '' : ''}><summary><span class="ms">receipt_long</span>Step-by-step log<span class="ms chev">expand_more</span></summary><div class="in"><div class="lf-log">${esc((j.log || []).slice(-120).join('\n'))}</div></div></details>` : ''}</div>`;
@@ -315,13 +335,14 @@ V['lf-bulk'] = async (box, alive) => {
   ${!h.placesKey ? '<div class="banner"><span class="ms">info</span><div class="grow">No Google Places key yet, so Google profile checks are skipped. Websites and age are still checked, but most businesses will stay Unverified until activity is confirmed.</div></div>' : ''}
   <div class="grid two" style="margin-top:0">
    <section class="card"><div class="card-h"><span class="stepno">1</span><h2>Add businesses</h2></div>
-    <div class="lf-drop" id="bkDrop" tabindex="0" role="button" aria-label="Choose a spreadsheet"><span class="ms">upload_file</span><b>Drop an Excel or CSV file here</b><span>or click to choose one. Columns we read: Company, Website, Phone, Email, Address, City, Country, Industry, Google Maps link, Instagram, LinkedIn, Established date + source.</span></div>
+    <div class="lf-drop" id="bkDrop" tabindex="0" role="button" aria-label="Choose a spreadsheet"><span class="ms">upload_file</span><b>Drop an Excel or CSV file here</b><span>or click to choose one. Use two columns: <b>Company Name</b> and <b>Google Profile Link</b>. Any other columns are ignored, and the rest of the details are looked up on Google.</span></div>
     <input type="file" id="bkFile" accept=".xlsx,.xls,.csv" hidden><div id="bkInfo"></div>
     <div class="lf-or">or paste</div>
     <label class="sr" for="bkPaste">Paste one per line</label><textarea class="inp" id="bkPaste" rows="6" placeholder="One per line: websites, business names or Google Maps links&#10;example-business.ae&#10;Olive Interiors LLC&#10;https://maps.app.goo.gl/…"></textarea>
-    <p class="hint"><a href="#" id="bkTpl">Download a template</a> to fill in Excel.</p>
+    <p class="hint"><a href="#" id="bkTpl">Download the Excel template</a> (Company Name, Google Profile Link).</p>
    </section>
-   <section class="card lf-form"><div class="card-h"><span class="stepno">2</span><h2>Filter <small style="font-weight:600;color:var(--muted)">(optional)</small></h2></div>
+   <section class="card lf-form"><div class="card-h"><span class="stepno">2</span><h2>Tag &amp; filter</h2></div>
+    <div class="field full" style="margin-bottom:14px"><label for="bkTag"><span class="lf-up" style="margin-right:6px"><span class="ms">upload</span>Uploaded</span>Tag for this upload</label><input class="inp" id="bkTag" maxlength="60" value="${esc(store.get('bkTag', 'Manual upload'))}" placeholder="e.g. Shibili’s Al Quoz list"><small>Uploaded businesses are your manual finds. They get an <b>Uploaded</b> badge in Results, can be filtered, and are listed first.</small></div>
     <p class="hint" style="margin:-6px 0 14px">Set these to reject businesses outside your target industry or city.</p>
     <div class="fields"><div class="field full"><label for="bkInd">Industry</label><select class="inp" id="bkInd"><option value="">Any industry</option>${s.industries.map(i => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('')}</select></div>
     <div class="field"><label for="bkCity">City</label><input class="inp" id="bkCity" list="bkCities" placeholder="Any"><datalist id="bkCities">${CITIES.map(c => `<option>${c}</option>`).join('')}</datalist></div>
@@ -343,26 +364,32 @@ V['lf-bulk'] = async (box, alive) => {
       const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
       for (const addr of Object.keys(ws)) { if (addr[0] === '!') continue; const c = ws[addr]; if (c.l?.Target) { const p = XLSX.utils.decode_cell(addr); (rows[p.r] ||= [])[p.c] = c.l.Target; } }
       parsed = rows.filter(r => r && r.some(v => String(v).trim())); fileName = fl.name;
-      $('#bkInfo').innerHTML = `<div class="lf-file"><span class="ms">task</span><div class="t"><b>${esc(fl.name)}</b><span>${Math.max(0, parsed.length - 1)} rows · columns: ${esc((parsed[0] || []).filter(Boolean).join(', ').slice(0, 200))}</span></div><button class="icon-btn" id="bkClear" aria-label="Remove file"><span class="ms">close</span></button></div>`;
+      const ws_ = uploadWarnings(parsed);
+      $('#bkInfo').innerHTML = `<div class="lf-file"><span class="ms">task</span><div class="t"><b>${esc(fl.name)}</b><span>${Math.max(0, parsed.length - 1)} rows · columns: ${esc((parsed[0] || []).filter(Boolean).join(', ').slice(0, 200))}</span></div><button class="icon-btn" id="bkClear" aria-label="Remove file"><span class="ms">close</span></button></div>${ws_.length ? `<div class="lf-note warn" style="margin-top:10px"><span class="ms">warning</span><div><b>You can still import this.</b> Missing details are looked up on Google.<ul class="lf-reasons" style="margin-top:4px">${ws_.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div></div>` : ''}`;
       $('#bkClear').onclick = () => { parsed = null; fileName = ''; $('#bkInfo').innerHTML = ''; file.value = ''; };
     } catch (e) { parsed = null; $('#bkInfo').innerHTML = `<div class="lf-note bad" style="margin-top:10px"><span class="ms">error</span><div>Couldn’t read that file: ${esc(e.message)}</div></div>`; }
   }
-  $('#bkTpl').onclick = e => {
+  $('#bkTpl').onclick = async e => {
     e.preventDefault();
-    const csv = '﻿Company,Website,Phone,Email,City,Country,Industry,Google Maps link,Instagram,Established date,Established source\r\nExample Interiors LLC,example-interiors.ae,+971 4 000 0000,hello@example-interiors.ae,Dubai,United Arab Emirates,Interior design,,,2023-03-01,DED licence 123456\r\n';
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'canvass-upload-template.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    try {
+      await loadXlsx();
+      const ws_ = XLSX.utils.aoa_to_sheet([['Company Name', 'Google Profile Link']]); ws_['!cols'] = [{ wch: 36 }, { wch: 60 }];
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws_, 'Businesses'); XLSX.writeFile(wb, 'comet-hq-upload-template.xlsx');
+    } catch (x) { fail(x); }
   };
   const start = async body => {
     try {
       const j = await api('lf_bulk', body); LF.jobs.unshift(j); LF.kick();
       const p = $('#bkPanel') || $('#lfJobPanel'); p.hidden = false; p.id = 'lfJobPanel'; p.dataset.lfjob = j.id; p.innerHTML = jobPanel(j); toView(p);
-      ok(`Checking ${j.params.rows} business${j.params.rows === 1 ? '' : 'es'}.`);
+      ok(`Importing ${j.params.rows} business${j.params.rows === 1 ? '' : 'es'} as “${j.params.tag || 'Manual upload'}”.`);
+      if ((j.params.warnings || []).length) warn(`Imported with ${j.params.warnings.length} warning${j.params.warnings.length === 1 ? '' : 's'}. See the progress panel.`);
     } catch (x) { fail(x); }
   };
   $('#bkGo').onclick = () => {
     const text = $('#bkPaste').value.trim();
     if (!parsed && !text) return warn('Choose a file or paste some businesses first');
-    start({ rows: parsed || [], text, fileName: fileName || 'Pasted list', industryId: $('#bkInd').value, city: $('#bkCity').value.trim(), country: $('#bkCountry').value.trim() });
+    const tag = $('#bkTag').value.trim() || 'Manual upload'; store.set('bkTag', tag);
+    start({ rows: parsed || [], text, fileName: fileName || 'Pasted list', tag, industryId: $('#bkInd').value, city: $('#bkCity').value.trim(), country: $('#bkCountry').value.trim() });
   };
   $('#bkLegacy') && ($('#bkLegacy').onclick = async () => { if (await confirmBox('Re-check the earlier list?', 'Businesses already in Telescope are skipped as duplicates.', 'Start')) { try { const j = await api('lf_bulk_legacy', {}); LF.jobs.unshift(j); LF.kick(); render.full = true; render(); } catch (x) { fail(x); } } });
   bindJobPanel(box);
@@ -376,7 +403,7 @@ V['lf-leads'] = async (box, alive) => {
   const researchSummary = [['Qualified', t.qualified || 0, 'var(--good)'], ['Unverified', t.unverified || 0, 'var(--warn)'], ['No Opportunity', t.noOpportunity || 0, 'var(--muted)'], ['Rejected', t.rejected || 0, 'var(--bad)'], ['Duplicates', t.duplicatesSkipped || 0, 'var(--muted)']];
   const intro = { available: 'Businesses nobody has picked yet. Choose a suitable lead and pick it for yourself.', picked: 'Businesses claimed by a team member and ready to work on.', inProgress: 'Businesses where a team member is preparing a pitch, following up, or has contacted the prospect.', converted: 'Businesses successfully converted into customers.', soldOut: 'Businesses marked unavailable or passed.', all: 'Every business Telescope has checked.' };
   const job = LF.jobFilter ? LF.jobs.find(j => j.id === LF.jobFilter) || { id: LF.jobFilter, type: '', params: {} } : null;
-  const defaults = { q: '', industry: '', priority: '', reviews: 'under1000', website: 'needs-work', searcher: '', searchId: '', sort: 'score' };
+  const defaults = { q: '', industry: '', priority: '', reviews: 'under1000', website: 'needs-work', searcher: '', searchId: '', source: '', sort: 'uploaded' };
   const st = Object.assign(defaults, Object.keys(remotePrefs || {}).length ? remotePrefs : store.get('leadsState', {})); st.page = 0;
   box.innerHTML = `
   ${d.demoMode ? '<div class="banner warn"><span class="ms">science</span><div class="grow">Demo mode is on. Names starting with [DEMO] are fictional.</div></div>' : ''}
@@ -399,19 +426,20 @@ V['lf-leads'] = async (box, alive) => {
    <select class="inp" id="lrInd" aria-label="Industry"><option value="">All industries</option>${s.industries.map(i => `<option value="${esc(i.id)}" ${st.industry === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</select>
    <select class="inp" id="lrReviews" aria-label="Google review count"><option value="" ${!st.reviews ? 'selected' : ''}>All review counts</option><option value="under1000" ${st.reviews === 'under1000' ? 'selected' : ''}>Under 1,000 reviews</option><option value="1000plus" ${st.reviews === '1000plus' ? 'selected' : ''}>1,000+ reviews</option><option value="unknown" ${st.reviews === 'unknown' ? 'selected' : ''}>Review count unavailable</option></select>
    <select class="inp" id="lrWebsite" aria-label="Website opportunity"><option value="" ${!st.website ? 'selected' : ''}>All website conditions</option><option value="needs-work" ${st.website === 'needs-work' ? 'selected' : ''}>No website or needs work</option><option value="no-website" ${st.website === 'no-website' ? 'selected' : ''}>No website found</option><option value="working" ${st.website === 'working' ? 'selected' : ''}>Working website</option><option value="not-checked" ${st.website === 'not-checked' ? 'selected' : ''}>Website not checked</option></select>
+   <select class="inp" id="lrSource" aria-label="Where it came from"><option value="">All sources</option><option value="uploaded" ${st.source === 'uploaded' ? 'selected' : ''}>⬆ Uploaded (manual finds)</option>${(filterOptions.uploadTags || []).filter(x => x.tag !== 'Manual upload').map(x => `<option value="tag:${esc(x.tag)}" ${st.source === 'tag:' + x.tag ? 'selected' : ''}>⬆ ${esc(x.tag)} (${x.count})</option>`).join('')}<option value="telescope" ${st.source === 'telescope' ? 'selected' : ''}>Telescope searches</option><option value="quick" ${st.source === 'quick' ? 'selected' : ''}>Quick add</option></select>
    <select class="inp" id="lrSearcher" aria-label="Searched by"><option value="">All searchers</option>${(filterOptions.searchers || []).map(x => `<option value="${esc(x.id)}" ${st.searcher === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
    <select class="inp" id="lrSearchId" aria-label="Search category"><option value="">All searches/categories</option>${(filterOptions.searches || []).map(x => `<option value="${esc(x.id)}" ${st.searchId === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
    <select class="inp" id="lrCat" aria-label="Validation"><option value="">All validation results</option>${CATS4.map(c => `<option value="${esc(c)}" ${validation === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
    ${validation === 'Qualified' ? `<select class="inp" id="lrPr" aria-label="Priority"><option value="">All priorities</option>${['High', 'Medium', 'Low'].map(p => `<option ${st.priority === p ? 'selected' : ''}>${p}</option>`).join('')}</select>` : ''}
-   <select class="inp" id="lrSort" aria-label="Sort"><option value="score">Highest score</option><option value="recent" ${st.sort === 'recent' ? 'selected' : ''}>Recently checked</option><option value="name" ${st.sort === 'name' ? 'selected' : ''}>Name A–Z</option></select>
+   <select class="inp" id="lrSort" aria-label="Sort"><option value="uploaded" ${st.sort === 'uploaded' ? 'selected' : ''}>Uploaded first</option><option value="score" ${st.sort === 'score' ? 'selected' : ''}>Highest score</option><option value="recent" ${st.sort === 'recent' ? 'selected' : ''}>Recently checked</option><option value="name" ${st.sort === 'name' ? 'selected' : ''}>Name A–Z</option></select>
    ${job ? `<span class="lf-filter"><span class="ms">filter_alt</span>${esc(jobLabel(job))}<button id="lrJobX" aria-label="Show all"><span class="ms">close</span></button></span>` : ''}
    <span class="grow"></span><button class="btn text sm rp" id="lrRe" title="Run every check again for the businesses on this page. Uses Google requests."><span class="ms">autorenew</span>Re-check page</button><button class="btn filled sm rp" data-goto="lf-add"><span class="ms">add</span>Add lead</button></div><div id="lrRows"></div>`;
   const draw = async () => {
-    const res = await api(qs('lf_companies', { category: validation || 'all', leadStatus: statusTab, q: st.q, industry: st.industry, reviews: st.reviews, website: st.website, searcher: st.searcher, searchId: st.searchId, priority: validation === 'Qualified' ? st.priority : '', sort: st.sort, page: st.page, size: 50, job: job?.id || '' }));
+    const res = await api(qs('lf_companies', { category: validation || 'all', leadStatus: statusTab, q: st.q, industry: st.industry, reviews: st.reviews, website: st.website, searcher: st.searcher, searchId: st.searchId, source: st.source, priority: validation === 'Qualified' ? st.priority : '', sort: st.sort, page: st.page, size: 50, job: job?.id || '' }));
     if (!alive()) return; st.ids = res.items.map(x => x.id);
     const rows = res.items;
     $('#lrRows').innerHTML = rows.length ? `<div class="tablewrap lf-table"><table><thead><tr><th>Business</th><th>Why</th><th>Findings</th><th>Pitch</th><th>Website</th><th>Status</th><th>Assigned to</th><th>Picked at</th><th>Actions</th></tr></thead><tbody>
-      ${rows.map(c => { const ls = leadStatus(c), assignedToMe = c.hq?.ownerId === S.uid, canChange = admin() || assignedToMe; const opts = [['picked','Picked'],['inProgress','In Progress'],['converted','Converted'],['soldOut','Sold Out']]; return `<tr class="lead-row lead-${ls} ${c.hq?.ownerId ? 'assigned' : ''}" data-lfopen="${esc(c.id)}" tabindex="0"><td><div class="bn">${ring(c.score, 'sm')}<div><b title="${esc(c.name)}">${esc(c.name)}</b><span>${esc([c.industry, c.area, c.city].filter(Boolean).join(' · '))}</span></div></div></td>
+      ${rows.map(c => { const ls = leadStatus(c), assignedToMe = c.hq?.ownerId === S.uid, canChange = admin() || assignedToMe; const opts = [['picked','Picked'],['inProgress','In Progress'],['converted','Converted'],['soldOut','Sold Out']]; return `<tr class="lead-row lead-${ls} ${c.hq?.ownerId ? 'assigned' : ''} ${c.upload ? 'is-uploaded' : ''}" data-lfopen="${esc(c.id)}" tabindex="0"><td><div class="bn">${ring(c.score, 'sm')}<div><b title="${esc(c.name)}">${esc(c.name)}</b>${upBadge(c.upload)}<span>${esc([c.industry, c.area, c.city].filter(Boolean).join(' · '))}</span></div></div></td>
        <td>${cpill(c.category)}${c.reasons[0] ? `<span class="sub" style="max-width:240px">${esc(c.reasons[0])}</span>` : ''}</td>
        <td style="font-size:13px"><b>${c.confirmedIssues}</b> confirmed · ${c.potentialIssues} to check<span class="sub" style="max-width:240px">${esc(c.topIssues.slice(0, 2).join('; '))}</span></td>
        <td><div class="svcs">${c.services.slice(0, 2).map(x => `<span class="svc">${esc(x)}</span>`).join('') || '<span class="sub">—</span>'}</div></td>
@@ -420,17 +448,18 @@ V['lf-leads'] = async (box, alive) => {
        <td>${c.hq?.ownerId ? `<span class="who">${esc(S.members.get(c.hq.ownerId)?.name || c.hq.ownerId)}</span>` : '<span class="sub">Not assigned</span>'}</td>
        <td style="white-space:nowrap;color:var(--muted);font-size:13px">${c.hq?.claimedAt ? esc(fmtDT(c.hq.claimedAt)) : '—'}</td>
         <td><div class="lf-row-actions">${c.hq ? `<button class="btn text sm" data-hqopen="${esc(c.hq.id)}" style="padding:0 6px"><span class="ms">visibility</span>View</button>` : ''}${ls === 'available' && !c.demo ? `<button class="btn tonal sm rp" data-lfpick="${esc(c.id)}"><span class="ms">person_add</span>Pick business</button>` : canChange ? `<select class="inp sm" data-lfstatus="${esc(c.id)}" aria-label="Change lead status">${opts.map(([v,l]) => `<option value="${v}" ${v === ls ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}<button class="icon-btn rp lf-reset" data-lfreset="${esc(c.id)}" title="Reset to available" aria-label="Reset to available"><span class="ms">restart_alt</span></button></div></td></tr>`; }).join('')}</tbody></table></div>
-      <div class="lf-mlist">${rows.map(c => `<button class="lf-mcard rp" data-lfopen="${esc(c.id)}"><div class="h">${ring(c.score, 'sm')}<div class="t"><b>${esc(c.name)}</b><span>${esc([c.industry, c.area || c.city].filter(Boolean).join(' · '))}</span></div>${leadStatusPill(c)}</div>
+      <div class="lf-mlist">${rows.map(c => `<button class="lf-mcard rp ${c.upload ? 'is-uploaded' : ''}" data-lfopen="${esc(c.id)}"><div class="h">${ring(c.score, 'sm')}<div class="t"><b>${esc(c.name)}</b>${upBadge(c.upload)}<span>${esc([c.industry, c.area || c.city].filter(Boolean).join(' · '))}</span></div>${leadStatusPill(c)}</div>
         <div class="m"><span>${esc(c.reasons[0] || `${c.confirmedIssues} confirmed finding${c.confirmedIssues === 1 ? '' : 's'}`)}</span></div></button>`).join('')}</div>
       <div class="lf-pager"><span>${res.total} business${res.total === 1 ? '' : 'es'}</span><span class="grow"></span>${res.total > 50 ? `<button class="btn outline sm" id="lrPrev" ${st.page ? '' : 'disabled'}>Previous</button><span>Page ${st.page + 1} of ${Math.ceil(res.total / 50)}</span><button class="btn outline sm" id="lrNext" ${(st.page + 1) * 50 < res.total ? '' : 'disabled'}>Next</button>` : ''}</div>`
-      : `<div class="card empty"><span class="ms">fact_check</span><b>${st.q || st.industry || st.reviews || st.website || validation || st.priority || job ? 'Nothing matches' : 'No businesses yet'}</b>${st.q || st.industry || st.reviews || st.website || validation || st.priority || job ? 'Try clearing a filter.' : 'Run a search or add a business.'}</div>`;
+      : `<div class="card empty"><span class="ms">fact_check</span><b>${st.q || st.industry || st.reviews || st.website || st.source || validation || st.priority || job ? 'Nothing matches' : 'No businesses yet'}</b>${st.q || st.industry || st.reviews || st.website || st.source || validation || st.priority || job ? 'Try clearing a filter.' : 'Run a search or add a business.'}</div>`;
     $('#lrPrev') && ($('#lrPrev').onclick = () => { st.page--; draw(); }); $('#lrNext') && ($('#lrNext').onclick = () => { st.page++; draw(); });
   };
-  const save = () => { const p = { q: st.q, industry: st.industry, priority: st.priority, reviews: st.reviews, website: st.website, searcher: st.searcher, searchId: st.searchId, sort: st.sort }; store.set('leadsState', p); api('lf_filter_prefs_save', { prefs: p }).catch(() => {}); };
+  const save = () => { const p = { q: st.q, industry: st.industry, priority: st.priority, reviews: st.reviews, website: st.website, searcher: st.searcher, searchId: st.searchId, source: st.source, sort: st.sort }; store.set('leadsState', p); api('lf_filter_prefs_save', { prefs: p }).catch(() => {}); };
   let deb; $('#lrQ').oninput = e => { clearTimeout(deb); deb = setTimeout(() => { st.q = e.target.value.trim(); st.page = 0; save(); draw(); }, 250); };
   $('#lrInd').onchange = e => { st.industry = e.target.value; st.page = 0; save(); draw(); };
   $('#lrReviews').onchange = e => { st.reviews = e.target.value; st.page = 0; save(); draw(); };
   $('#lrWebsite').onchange = e => { st.website = e.target.value; st.page = 0; save(); draw(); };
+  $('#lrSource').onchange = e => { st.source = e.target.value; st.page = 0; save(); draw(); };
   $('#lrSearcher').onchange = e => { st.searcher = e.target.value; st.page = 0; save(); draw(); };
   $('#lrSearchId').onchange = e => { st.searchId = e.target.value; st.page = 0; save(); draw(); };
   $('#lrCat').onchange = e => { go(`lf-leads/${encodeURIComponent(e.target.value || statusTab)}`); };
@@ -635,7 +664,7 @@ function drawCompany(c, keepTab) {
     ${fact('Google rating', g.rating != null ? `${esc(g.rating)} ★` : g.expired ? 'Expired, re-check to refresh' : 'Not available', g.userRatingCount != null ? `${n0(g.userRatingCount)} reviews` : '')}
     ${fact('Website age', a.websiteAge?.firstSeen ? `Online since ${esc(fmtD(a.websiteAge.firstSeen))}` : esc(a.websiteAge?.status || '—'), a.websiteAge?.firstSeen ? 'Estimate from archive history' : '')}
     ${fact('Location', esc([c.area, c.city, c.country].filter(Boolean).join(', ') || '—'), esc(c.contact?.address || ''))}
-    ${fact('Found by', esc(c.source?.type === 'google' ? 'Google search' : c.source?.type === 'quick' ? 'Quick add' : c.source?.type === 'demo' ? 'Demo data' : 'Upload'), esc(c.source?.detail || ''))}
+    ${fact('Found by', c.upload ? `${upBadge(c.upload)} <span style="font-weight:500">manual find</span>` : esc(c.source?.type === 'google' ? 'Telescope search' : c.source?.type === 'quick' ? 'Quick add' : c.source?.type === 'demo' ? 'Demo data' : 'Upload'), esc(c.upload ? [c.upload.file, c.upload.at ? fmtD(c.upload.at) : ''].filter(Boolean).join(' · ') : (c.source?.detail || '')))}
    </div>${g.placeId && !c.demo && !g.expired ? `<p class="hint">Google Maps data © Google. Kept for at most ${esc(LF.set?.googleRetentionDays || 30)} days.</p>` : ''}</div>
    <div><div class="sec-t">What we found<span class="grow"></span><span class="num" style="text-transform:none;letter-spacing:0">${conf.length} confirmed · ${pot.length} to check</span></div>
     ${conf.length ? conf.map(issue).join('') : '<p class="hint" style="margin:0">No confirmed issues.</p>'}

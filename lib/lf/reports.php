@@ -76,7 +76,7 @@ function lf_summary(array $c, array $hq = []): array {
     'services' => array_map(fn($s) => $s['name'], array_slice($c['services'] ?? [], 0, 4)), 'rating' => $c['google']['rating'] ?? null, 'reviews' => $c['google']['userRatingCount'] ?? null,
     'pipeline' => $c['pipeline'] ?? [], 'hq' => $b ? ['id' => $b['id'], 'status' => $b['status'] ?? 'lead', 'ownerId' => $b['ownerId'] ?? null, 'claimedAt' => $b['claimedAt'] ?? null, 'createdAt' => $b['createdAt'] ?? null, 'updatedAt' => $b['updatedAt'] ?? null, 'nextDate' => $b['nextDate'] ?? ''] : null,
     'lastVerifiedAt' => $c['lastVerifiedAt'] ?? null, 'source' => $src['type'] ?? '', 'searcherId' => $searcher, 'searcherName' => $searcher ? userName($searcher) : '', 'searchId' => $src['searchId'] ?? '', 'searchLabel' => $src['detail'] ?? '',
-    'deletedAt' => $c['deletedAt'] ?? null, 'deletedBy' => $c['deletedBy'] ?? null, 'deletedReason' => $c['deletedReason'] ?? ''];
+    'upload' => !empty($c['upload']) ? ['tag' => (string) ($c['upload']['tag'] ?? 'Manual upload'), 'file' => (string) ($c['upload']['file'] ?? ''), 'at' => $c['upload']['at'] ?? null] : null, 'deletedAt' => $c['deletedAt'] ?? null, 'deletedBy' => $c['deletedBy'] ?? null, 'deletedReason' => $c['deletedReason'] ?? ''];
 }
 
 const LF_DATASETS = ['qualified', 'unverified', 'rejected', 'no-opportunity', 'pipeline', 'all'];

@@ -264,27 +264,54 @@ const LF_FIELD_ALIASES = [
   'address' => ['address', 'businessaddress', 'location', 'fulladdress'],
   'city' => ['city', 'emirate', 'town'], 'area' => ['area', 'district', 'neighbourhood', 'neighborhood'], 'country' => ['country'],
   'industry' => ['industry', 'category', 'sector', 'businesscategory', 'businesstype'],
-  'mapsLink' => ['googlemapslink', 'mapslink', 'googlemaps', 'mapsurl', 'gmb', 'googlebusiness', 'maplink'],
+  'mapsLink' => ['googleprofilelink', 'googleprofile', 'profilelink', 'googlebusinessprofile', 'googlebusinessprofilelink', 'gbplink', 'googlemapslink', 'mapslink', 'googlemaps', 'mapsurl', 'gmb', 'googlebusiness', 'maplink'],
   'instagram' => ['instagram', 'instagramurl'], 'linkedin' => ['linkedin', 'linkedinurl'], 'facebook' => ['facebook', 'facebookurl'],
   'establishedDate' => ['establisheddate', 'establishmentdate', 'founded', 'foundeddate', 'licenseissuedate', 'licenceissuedate', 'registrationdate', 'incorporationdate'],
   'establishedSource' => ['establishedsource', 'licensesource', 'registrationsource'],
 ];
-/** Turn uploaded table rows or pasted lines into normalised rows. */
-function lf_normalize_bulk_input(array $in): array {
+/** Upload template: exactly these two columns. Everything else in an uploaded file is ignored and looked up on Google. */
+const LF_TEMPLATE_FIELDS = ['name', 'mapsLink'];
+/** Turn uploaded table rows or pasted lines into normalised rows.
+ *  A file that has a "Company Name" or "Google Profile Link" column is read in template mode: only those two columns are used. */
+function lf_normalize_bulk_input(array $in, array &$warn = []): array {
   $out = []; $rows = $in['rows'] ?? null;
   if (is_array($rows) && $rows) {
-    $header = array_map(fn($h) => preg_replace('/[^a-z0-9]/', '', strtolower((string) $h)), (array) $rows[0]);
+    $rawHeader = array_map(fn($h) => trim((string) $h), (array) $rows[0]);
+    $header = array_map(fn($h) => preg_replace('/[^a-z0-9]/', '', strtolower($h)), $rawHeader);
     $known = false; foreach (LF_FIELD_ALIASES as $aliases) if (array_intersect($header, $aliases)) $known = true;
+    $hasName = (bool) array_intersect($header, LF_FIELD_ALIASES['name']); $hasLink = (bool) array_intersect($header, LF_FIELD_ALIASES['mapsLink']);
+    $template = $hasName || $hasLink;
+    if ($known && $template) {
+      if (!$hasName) $warn[] = 'The file has no "Company Name" column. Names will be taken from the Google profiles.';
+      if (!$hasLink) $warn[] = 'The file has no "Google Profile Link" column. Each business will be searched on Google by its name.';
+      $extra = []; foreach ($header as $i => $h) if ($h !== '' && !array_intersect([$h], LF_FIELD_ALIASES['name']) && !array_intersect([$h], LF_FIELD_ALIASES['mapsLink'])) $extra[] = $rawHeader[$i];
+      if ($extra) $warn[] = 'Ignored extra columns: ' . implode(', ', array_slice($extra, 0, 8)) . (count($extra) > 8 ? '…' : '') . '. Details are looked up on Google instead.';
+    }
+    $noName = 0; $noLink = 0; $notMaps = 0;
     foreach ($known ? array_slice($rows, 1) : $rows as $r) {
       if (!is_array($r) || !array_filter($r, fn($v) => trim((string) $v) !== '')) continue;
       $row = [];
+      if ($known && $template) {
+        foreach (LF_TEMPLATE_FIELDS as $field) foreach ($header as $i => $h) if (in_array($h, LF_FIELD_ALIASES[$field], true)) { if (trim((string) ($r[$i] ?? '')) !== '') $row[$field] = trim((string) $r[$i]); break; }
+        if (!empty($row['mapsLink']) && !lf_is_maps_link($row['mapsLink'])) {          // not a Google link: keep it as the website, still search Google by name
+          if (preg_match('#^(https?://)?([\w-]+\.)+[a-z]{2,}(/\S*)?$#i', $row['mapsLink'])) $row['website'] = $row['mapsLink'];
+          unset($row['mapsLink']); $notMaps++;
+        }
+        if (empty($row['name'])) $noName++; if (empty($row['mapsLink'])) $noLink++;
+        if (!empty($row['name']) || !empty($row['mapsLink']) || !empty($row['website'])) $out[] = $row;
+        continue;
+      }
       if ($known) { foreach (LF_FIELD_ALIASES as $field => $aliases) { foreach ($header as $i => $h) if (in_array($h, $aliases, true)) { if (trim((string) ($r[$i] ?? '')) !== '') $row[$field] = trim((string) $r[$i]); break; } } }
       else { $first = ''; foreach ($r as $v) if (trim((string) $v) !== '') { $first = (string) $v; break; } $row = lf_classify_line($first); }
       if (!empty($row['website']) && lf_is_maps_link($row['website'])) { $row['mapsLink'] = $row['website']; unset($row['website']); }
       if (!empty($row['name']) || !empty($row['website']) || !empty($row['mapsLink'])) $out[] = $row;
     }
   }
+  if (!empty($noName)) $warn[] = "$noName row(s) have no company name. They are still imported; the name comes from Google.";
+  if (!empty($noLink)) $warn[] = "$noLink row(s) have no Google Profile Link. They are still imported; Google is searched by name.";
+  if (!empty($notMaps)) $warn[] = "$notMaps link(s) are not Google profile links. They are used as the website, and Google is searched by name.";
   if (!empty($in['text'])) foreach (preg_split('/\r?\n/', (string) $in['text']) as $line) { $l = trim($line); if ($l !== '') $out[] = lf_classify_line($l); }
+  if (count($out) > 2000) $warn[] = 'Only the first 2,000 rows are imported.';
   return array_slice($out, 0, 2000);
 }
 function lf_classify_line(string $l): array {
@@ -323,9 +350,12 @@ function lf_resolve_google(array &$row, string $key, array $p, callable $log): ?
   } catch (Throwable $e) { $log((($row['name'] ?? '') ?: 'row') . ': Google lookup failed — ' . $e->getMessage()); return null; }
 }
 function lf_start_bulk(array $params, ?string $by = null): array {
-  $rows = lf_normalize_bulk_input(['rows' => $params['rows'] ?? null, 'text' => $params['text'] ?? '']);
-  if (!$rows) throw new HttpFail('No companies found in the upload. Include a company name, website or Google Maps link column.');
-  $p = ['country' => trim((string) ($params['country'] ?? '')), 'city' => trim((string) ($params['city'] ?? '')), 'industryId' => (string) ($params['industryId'] ?? ''), 'fileName' => mb_substr((string) (($params['fileName'] ?? '') ?: 'Pasted list'), 0, 120), 'rows' => count($rows), 'legacy' => !empty($params['legacy']), 'quick' => !empty($params['quick']), 'linkHq' => (isset($params['linkHq']) && is_string($params['linkHq']) && getBiz($params['linkHq'])) ? $params['linkHq'] : null, 'by' => $by];
+  $warn = [];
+  $rows = lf_normalize_bulk_input(['rows' => $params['rows'] ?? null, 'text' => $params['text'] ?? ''], $warn);
+  if (!$rows) throw new HttpFail('No businesses found in the upload. Use the template: a "Company Name" column and a "Google Profile Link" column.');
+  if (!lf_effective_key(lf_settings(), 'googlePlacesKey') && empty($params['quick'])) $warn[] = 'No Google Places key yet, so details can’t be looked up on Google. Add it in Telescope → Settings.';
+  $tag = mb_substr(trim((string) ($params['tag'] ?? '')), 0, 60);
+  $p = ['country' => trim((string) ($params['country'] ?? '')), 'city' => trim((string) ($params['city'] ?? '')), 'industryId' => (string) ($params['industryId'] ?? ''), 'fileName' => mb_substr((string) (($params['fileName'] ?? '') ?: 'Pasted list'), 0, 120), 'rows' => count($rows), 'legacy' => !empty($params['legacy']), 'quick' => !empty($params['quick']), 'linkHq' => (isset($params['linkHq']) && is_string($params['linkHq']) && getBiz($params['linkHq'])) ? $params['linkHq'] : null, 'by' => $by, 'warnings' => $warn, 'upload' => empty($params['quick']) && empty($params['legacy']), 'tag' => $tag !== '' ? $tag : 'Manual upload'];
   return lf_enqueue('bulk', $p, ['phase' => 'dedupe', 'rows' => $rows, 'ri' => 0, 'total' => count($rows)]);
 }
 function lf_start_refresh(array $ids, ?string $by = null): array { return lf_enqueue('refresh', ['ids' => count($ids), 'by' => $by], ['ids' => array_values($ids), 'ri' => 0, 'total' => count($ids)]); }
@@ -416,6 +446,7 @@ function lf_job_step(array &$job): bool {
       $log('Finished'); return false;
     }
     $row = $w['rows'][$w['ri']++];
+    if (empty($row['name']) && !empty($row['mapsLink'])) { $ref = lf_parse_maps_link($row['mapsLink']); if (!empty($ref['name'])) $row['name'] = mb_substr($ref['name'], 0, 120); }   // name from the Google link itself
     $google = null;
     try { $google = lf_resolve_google($row, $key, $p, $log); }
     catch (ApiError $e) { $log((($row['name'] ?? '') ?: 'row') . ': ' . $e->getMessage()); $job['note'] = 'Google checks stopped: ' . $e->getMessage(); }
@@ -429,8 +460,14 @@ function lf_job_step(array &$job): bool {
     if (!empty($row['establishedDate']) && lf_valid_date($row['establishedDate']) && !empty($row['establishedSource']))
       $c['manual']['establishment'] = ['date' => gmdate('Y-m-d', (int) lf_ts($row['establishedDate'])), 'source' => $row['establishedSource'], 'enteredAt' => lf_now_iso(), 'by' => 'Upload'];
     if ($google) lf_merge_google($c, $google);
+    $upload = !empty($p['upload']) ? ['tag' => $p['tag'] ?? 'Manual upload', 'file' => $p['fileName'], 'by' => $by, 'at' => lf_now_iso(), 'jobId' => $job['id']] : null;
+    if ($upload) $c['upload'] = $upload;                  // manual finds: shown as "Uploaded" and filterable
     $dup = lf_find_duplicate($c);
-    if ($dup) { lf_log_duplicate(['name' => $c['name'], 'matchedId' => $dup['match']['id'], 'matchedName' => $dup['match']['name'], 'by' => $dup['by'], 'source' => $p['fileName'], 'jobId' => $job['id']]); lf_dup_count($job); $log("{$c['name']}: duplicate ({$dup['by']}) — skipped"); }
+    if ($dup) {
+      lf_log_duplicate(['name' => $c['name'], 'matchedId' => $dup['match']['id'], 'matchedName' => $dup['match']['name'], 'by' => $dup['by'], 'source' => $p['fileName'], 'jobId' => $job['id']]); lf_dup_count($job);
+      if ($upload) { $m = $dup['match']; if (empty($m['upload'])) { $m['upload'] = $upload; lf_company_put($m); $log("{$c['name']}: already in Telescope ({$dup['by']}) — marked as uploaded"); } else $log("{$c['name']}: duplicate ({$dup['by']}) — skipped"); }
+      else $log("{$c['name']}: duplicate ({$dup['by']}) — skipped");
+    }
     else { if (!empty($p['linkHq'])) $c['pipeline']['hqId'] = $p['linkHq']; lf_process_company($c, ['settings' => $s, 'chainCounts' => $w['chainCounts'], 'log' => $log]); lf_save($c, $by); if (!empty($p['linkHq'])) lf_link_hq($c, $p['linkHq']); lf_tally($job, $c); $job['lastCompanyId'] = $c['id']; }
     $job['progress']['done']++;
     return true;

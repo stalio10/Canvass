@@ -30,7 +30,7 @@ $byName = fn($n) => current(array_filter(lf_companies_all(), fn($c) => $c['name'
 
 test('bulk input parsing: headers, aliases, plain URL lists, Maps links', function () {
   $rows = lf_normalize_bulk_input(['rows' => [['Company Name', 'Website URL', 'Phone Number', 'Google Maps Link'], ['Olive LLC', 'olive.ae', '050', ''], ['', '', '', 'https://maps.app.goo.gl/abc'], ['', '', '', '']]]);
-  eq(count($rows), 2); eq($rows[0]['name'], 'Olive LLC'); eq($rows[0]['website'], 'olive.ae'); eq($rows[1]['mapsLink'], 'https://maps.app.goo.gl/abc');
+  eq(count($rows), 2); eq($rows[0]['name'], 'Olive LLC'); eq($rows[0]['website'] ?? null, null, 'only the two template columns are read'); eq($rows[1]['mapsLink'], 'https://maps.app.goo.gl/abc');
   $lines = lf_normalize_bulk_input(['text' => "https://a.ae\nBeta Trading\nhttps://www.google.com/maps/place/Gamma+Cafe/@25.1,55.2,17z\ninstagram.com/foo"]);
   eq(array_map(fn($r) => array_key_first($r), $lines), ['website', 'name', 'mapsLink', 'name']);
   eq(lf_parse_maps_link('https://www.google.com/maps/place/Gamma+Cafe/@25.1,55.2,17z')['name'], 'Gamma Cafe');
@@ -105,7 +105,7 @@ test('private network addresses are blocked (SSRF guard)', function () {
 test('bulk upload without Google key: missing information stays Unverified, never invented', function () {
   reset_db(); settings_for_tests(['googlePlacesKey' => '']); $s = lf_settings(); $s['googlePlacesKey'] = ''; lf_settings_save($s);
   mock_net([], ['shop.example' => '<html><head><title>Shop</title></head><body><a href="mailto:info@shop.example">mail</a></body></html>']);
-  $job = lf_start_bulk(['rows' => [['Company', 'Website'], ['Shop One', 'https://shop.example'], ['Shop One', 'shop.example'], ['Name Only Co', '']], 'fileName' => 'test.xlsx']); run_jobs();
+  $job = lf_start_bulk(['rows' => [['Company Name', 'Google Profile Link'], ['Shop One', 'https://shop.example'], ['Shop One', 'shop.example'], ['Name Only Co', '']], 'fileName' => 'test.xlsx']); run_jobs();
   $d = lf_job_get($job['id']); eq($d['counts']['Duplicates'] ?? 0, 1, 'same company repeated in the file');
   $list = lf_companies_all(); eq(count($list), 2);
   foreach ($list as $c) { eq($c['validation']['category'], 'Unverified'); eq($c['pipeline']['inPipeline'], false); eq($c['google'], null); eq($c['pitch'], null); }
@@ -156,4 +156,26 @@ test('a v1.0 (Windows app) backup imports, and its pipeline leads join the Canva
   eq(lf_restore($v1), 3); eq(lf_sync_pipeline(null), 2); eq(lf_sync_pipeline(null), 0, 'only once');
   $st = []; foreach (db()->query('SELECT data FROM businesses') as $r) { $b = json_decode($r['data'], true); $st[$b['name']] = $b['status']; }
   eq($st, ['Won Co' => 'won', 'New Co' => 'lead']); eq(lf_budget_status()['used'], 12, 'Google usage this month carried over');
+});
+test('upload template: only Company Name + Google Profile Link are read; extras ignored; gaps warned but imported', function () {
+  $warn = [];
+  $rows = lf_normalize_bulk_input(['rows' => [['Company Name', 'Google Profile Link', 'Phone', 'Notes'],
+    ['Olive LLC', 'https://maps.app.goo.gl/abc', '050', 'x'], ['Beta Co', '', '', ''], ['', 'https://www.google.com/maps/place/Gamma+Cafe/@25.1,55.2,17z', '', ''], ['Delta', 'delta.ae', '', '']]], $warn);
+  eq(count($rows), 4, 'every row with something useful is imported');
+  eq($rows[0], ['name' => 'Olive LLC', 'mapsLink' => 'https://maps.app.goo.gl/abc'], 'phone and notes ignored');
+  eq($rows[1], ['name' => 'Beta Co']); eq(array_keys($rows[2]), ['mapsLink']); eq($rows[3]['website'] ?? null, 'delta.ae', 'a non-Google link is kept as the website');
+  $all = implode(' | ', $warn);
+  match_('/Ignored extra columns: Phone, Notes/', $all); match_('/1 row\(s\) have no company name/', $all); match_('/2 row\(s\) have no Google Profile Link/', $all); match_('/not Google profile links/', $all);
+  $w2 = []; lf_normalize_bulk_input(['rows' => [['Company Name'], ['Only Name']]], $w2); match_('/no "Google Profile Link" column/', implode(' ', $w2));
+});
+test('uploaded businesses are tagged as manual finds, also when they already exist from a search', function () {
+  reset_db(); settings_for_tests(['googlePlacesKey' => '']);
+  mock_net([], []);
+  $old = lf_new_record(['name' => 'Already Found Co', 'source' => ['type' => 'google']]); lf_company_put($old);
+  $job = lf_start_bulk(['rows' => [['Company Name', 'Google Profile Link'], ['Fresh Upload Co', ''], ['Already Found Co', '']], 'fileName' => 'mine.xlsx', 'tag' => 'Shibili list']);
+  ok_(!empty($job['params']['warnings']), 'warnings returned with the job'); eq($job['params']['tag'], 'Shibili list');
+  run_jobs();
+  $by = []; foreach (lf_companies_all() as $c) $by[$c['name']] = $c['upload']['tag'] ?? null;
+  eq($by['Fresh Upload Co'], 'Shibili list'); eq($by['Already Found Co'], 'Shibili list', 'existing record marked as uploaded');
+  $q = lf_start_bulk(['rows' => [['Company Name'], ['Quick One']], 'quick' => true, 'fileName' => 'Quick add: x']); eq($q['params']['upload'], false, 'quick add is not an upload');
 });

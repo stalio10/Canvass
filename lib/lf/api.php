@@ -78,22 +78,31 @@ function lf_dispatch(string $a, array $u, array $b): array {
       if (!empty($q['city'])) $list = array_filter($list, fn($c) => strtolower($c['city'] ?? '') === strtolower($q['city']));
       if (!empty($q['job'])) $list = array_filter($list, fn($c) => ($c['source']['searchId'] ?? '') === $q['job']);
       if (!empty($q['searcher'])) $list = array_filter($list, fn($c) => (lf_source_info($c)['by'] ?? '') === $q['searcher']);
+      if (!empty($q['source'])) {                                       // uploaded (manual finds) vs Telescope searches vs quick add
+        $src = (string) $q['source'];
+        if ($src === 'uploaded') $list = array_filter($list, fn($c) => !empty($c['upload']));
+        elseif (str_starts_with($src, 'tag:')) $list = array_filter($list, fn($c) => ($c['upload']['tag'] ?? null) === substr($src, 4));
+        elseif ($src === 'telescope') $list = array_filter($list, fn($c) => empty($c['upload']) && ($c['source']['type'] ?? '') === 'google');
+        elseif ($src === 'quick') $list = array_filter($list, fn($c) => ($c['source']['type'] ?? '') === 'quick');
+      }
       if (!empty($q['searchId'])) $list = array_filter($list, fn($c) => ($c['source']['searchId'] ?? '') === $q['searchId']);
       $text = mb_strtolower(trim((string) ($q['q'] ?? '')));
       if ($text !== '') $list = array_filter($list, fn($c) => str_contains(mb_strtolower(implode(' ', [$c['name'], $c['contact']['website'] ?? '', $c['city'] ?? '', $c['area'] ?? '', $c['industryName'] ?? '', $c['contact']['phone'] ?? '', $c['contact']['email'] ?? ''])), $text));
       $list = array_values($list); $sort = $q['sort'] ?? 'score';
-      usort($list, $sort === 'recent' ? fn($x, $y) => strcmp((string) ($y['updatedAt'] ?? ''), (string) ($x['updatedAt'] ?? '')) : ($sort === 'name' ? fn($x, $y) => strcasecmp($x['name'], $y['name']) : fn($x, $y) => ($y['score']['total'] ?? -1) <=> ($x['score']['total'] ?? -1)));
+      $byScore = fn($x, $y) => ($y['score']['total'] ?? -1) <=> ($x['score']['total'] ?? -1);
+      if ($sort === 'uploaded') usort($list, fn($x, $y) => ((int) !empty($y['upload']) <=> (int) !empty($x['upload'])) ?: $byScore($x, $y));   // manual finds first
+      else usort($list, $sort === 'recent' ? fn($x, $y) => strcmp((string) ($y['updatedAt'] ?? ''), (string) ($x['updatedAt'] ?? '')) : ($sort === 'name' ? fn($x, $y) => strcasecmp($x['name'], $y['name']) : fn($x, $y) => ($y['score']['total'] ?? -1) <=> ($x['score']['total'] ?? -1)));
       $page = max(0, (int) ($q['page'] ?? 0)); $size = min(200, max(1, (int) ($q['size'] ?? 50) ?: 50));
       return ['total' => count($list), 'page' => $page, 'size' => $size, 'items' => array_map(fn($c) => lf_summary($c, $hq), array_slice($list, $page * $size, $size))];
     }
     case 'lf_filter_options': {
-      $users = []; $searches = [];
-      foreach (lf_companies_all(null, false) as $c) { $src = lf_source_info($c); if (!empty($src['by'])) $users[(string) $src['by']] = userName((string) $src['by']); if (!empty($src['searchId'])) $searches[(string) $src['searchId']] = (string) ($src['detail'] ?? $src['searchId']); }
-      ksort($users); ksort($searches); return ['searchers' => array_map(fn($id, $name) => ['id' => $id, 'name' => $name], array_keys($users), array_values($users)), 'searches' => array_map(fn($id, $label) => ['id' => $id, 'label' => $label], array_keys($searches), array_values($searches))];
+      $users = []; $searches = []; $tags = [];
+      foreach (lf_companies_all(null, false) as $c) { if (!empty($c['upload']['tag'])) $tags[(string) $c['upload']['tag']] = ($tags[(string) $c['upload']['tag']] ?? 0) + 1; $src = lf_source_info($c); if (!empty($src['by'])) $users[(string) $src['by']] = userName((string) $src['by']); if (!empty($src['searchId'])) $searches[(string) $src['searchId']] = (string) ($src['detail'] ?? $src['searchId']); }
+      ksort($users); ksort($searches); return ['searchers' => array_map(fn($id, $name) => ['id' => $id, 'name' => $name], array_keys($users), array_values($users)), 'searches' => array_map(fn($id, $label) => ['id' => $id, 'label' => $label], array_keys($searches), array_values($searches)), 'uploadTags' => array_map(fn($t, $n) => ['tag' => (string) $t, 'count' => $n], array_keys($tags), array_values($tags))];
     }
     case 'lf_filter_prefs': return lf_kv_get('lf_prefs:' . $by, []);
     case 'lf_filter_prefs_save': {
-      $p = (array) ($b['prefs'] ?? []); $allowed = ['q','industry','priority','reviews','website','sort','searcher','searchId']; $out = [];
+      $p = (array) ($b['prefs'] ?? []); $allowed = ['q','industry','priority','reviews','website','sort','searcher','searchId','source']; $out = [];
       foreach ($allowed as $k) $out[$k] = mb_substr(trim((string) ($p[$k] ?? '')), 0, 200);
       lf_kv_set('lf_prefs:' . $by, $out); return $out;
     }

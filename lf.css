@@ -283,3 +283,9 @@ details.lfx .in{padding:4px 16px 16px;display:flex;flex-direction:column;gap:12p
 .lf-review-item b{font-size:12px}.lf-review-item span{font-size:11px;font-weight:700;color:var(--muted)}.lf-review-item small{grid-column:1/-1;color:var(--muted);line-height:1.35}
 .lf-review-item.pass span{color:var(--good)}.lf-review-item.fail span{color:var(--bad)}.lf-review-item.review span{color:var(--warn)}
 @media(max-width:680px){.lf-review-grid{grid-template-columns:1fr}}
+
+/* Uploaded (manual finds): clearly marked everywhere */
+.lf-up{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 7px 0 5px;margin-left:6px;border-radius:6px;font-size:11px;font-weight:800;letter-spacing:.02em;vertical-align:2px;white-space:nowrap;background:color-mix(in srgb,#8a4fd8 16%,var(--surface));color:color-mix(in srgb,#8a4fd8 85%,var(--ink));max-width:180px;overflow:hidden;text-overflow:ellipsis}
+.lf-up .ms{font-size:14px}
+.lf-table tr.is-uploaded td:first-child{box-shadow:inset 3px 0 0 #8a4fd8}
+.lf-mcard.is-uploaded{box-shadow:var(--shadow-1),inset 3px 0 0 #8a4fd8}
