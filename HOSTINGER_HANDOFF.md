@@ -11,18 +11,21 @@ This is the PHP version of Comet HQ. GitHub and Hostinger were not changed by th
 - Deleting a result moves it to Telescope → Trash instead of permanently deleting it. Admins can restore it.
 - Active dashboard totals, results, pipeline views and exports ignore trashed records.
 - The existing SQLite data is still under this project’s data location. No GitHub upload was performed.
+- **Migration:** Reports & backup now has **Export migration file** and **Preview import**. Migration merges businesses, audit findings, statuses, pipeline data, assignments, notes, searches and history; it does not replace the destination database.
 
 ## Before handing it to the hosting person
 
-1. In the local app, open **Telescope → Reports & backup → Download backup**.
-2. Keep that downloaded JSON as the migration copy. It contains the businesses, pipeline links, search history and usage counters, but it intentionally does not contain API keys.
-3. On Hostinger, create the subdomain and point its document root to the PHP application root. For this GitHub v2 release, that is the repository root containing `api.php`, `index.html`, `lib/` and `cron.php`.
-4. Upload the PHP application files from this release root only. Do not upload local databases, backups, temporary test clones, a bundled local PHP runtime, or any file containing a secret.
-5. Put the backup JSON somewhere temporary outside the public document root, sign in as the Comet HQ administrator, and use **Telescope → Reports & backup → Restore from file**.
+1. In the source app, open **Telescope → Reports & backup → Export migration file**.
+2. Keep that JSON private. It contains business and workflow data, but it intentionally does not contain API keys or passwords.
+3. On Hostinger, create the subdomain and point its document root to the PHP application root. For the GitHub v2 release, this is the repository root containing `api.php`, `index.html`, `lib/` and `cron.php`.
+4. Upload the PHP application files from the v2 release root only. Do not upload the local `php` runtime, local databases, backups, temporary test clones, or any file containing a secret.
+5. Sign in as the Comet HQ administrator, open **Telescope → Reports & backup → Preview import**, choose the migration JSON, review the new/update counts, and approve the merge. A safety backup is made automatically before import.
 6. Enter the Google Places API key again in **Telescope → Settings** on the hosted site. Keep the key restricted to the services and server origin actually used by the hosted app.
 7. Change the seeded passwords immediately in **My space** and **Team**.
 
 ## Hostinger requirements
+
+The app is PHP/SQLite on the server. The browser uses ordinary HTML/CSS/JavaScript for its interface, but Hostinger does **not** need Node.js, npm, a JavaScript build plan, or a JavaScript server.
 
 The selected PHP version must have these extensions enabled:
 
@@ -55,4 +58,4 @@ If the host does not allow CLI cron execution, configure a protected web cron UR
 
 ## Important data note
 
-The backup/restore route is the supported migration method. It carries the data forward without copying the local machine’s API secrets. Do not copy the raw SQLite file while the app is running unless the hosting person understands SQLite WAL files and has stopped all workers first.
+Use the migration file when combining multiple Comet HQ copies. Use the older **Restore from file** only for a deliberate replacement/legacy restore. It carries data forward without copying local API secrets. Do not copy the raw SQLite file while the app is running unless the hosting person understands SQLite WAL files and has stopped all workers first.

@@ -160,6 +160,94 @@ function lf_state_export(bool $withKeys = false): array {
   return ['meta' => ['schema' => 1, 'app' => 'Canvass ' . APP_VERSION, 'exportedAt' => lf_now_iso()], 'settings' => $s, 'companies' => (object) $companies, 'jobs' => $jobs,
     'searches' => lf_kv_get('searches', []), 'duplicates' => lf_kv_get('duplicates', []), 'usage' => (object) lf_kv_get('usage', []), 'billing' => lf_kv_get('billing', (object) [])];
 }
+
+/** Portable Comet HQ migration package. Unlike a restore, this is designed to merge into another copy. */
+function lf_migration_export(): array {
+  $state = lf_state_export(false);
+  $state['team'] = [];
+  foreach (db()->query('SELECT id,username,name,role,is_admin,active FROM users ORDER BY joined_at,id') as $u) $state['team'][] = ['id' => $u['id'], 'username' => $u['username'], 'name' => $u['name'], 'role' => $u['role'], 'isAdmin' => (bool) $u['is_admin'], 'active' => (bool) $u['active']];
+  $state['meta'] = [
+    'schema' => 2,
+    'format' => 'comet-hq-migration',
+    'app' => 'Comet HQ ' . APP_VERSION,
+    'exportedAt' => lf_now_iso(),
+    'purpose' => 'merge',
+    'warning' => 'Contains business and workflow data. It never contains API keys or passwords.',
+    'counts' => ['companies' => count((array) $state['companies']), 'jobs' => count((array) $state['jobs'])],
+  ];
+  return $state;
+}
+function lf_migration_user_map(array $in): array {
+  $target = [];
+  foreach (db()->query('SELECT id,username,name FROM users') as $u) { $target['u:' . strtolower(trim($u['username']))] = $u['id']; $target['n:' . strtolower(trim($u['name']))] = $u['id']; }
+  $map = [];
+  foreach ((array) ($in['team'] ?? []) as $u) {
+    if (!is_array($u) || empty($u['id'])) continue;
+    $key = 'u:' . strtolower(trim((string) ($u['username'] ?? ''))); $mapped = $target[$key] ?? null;
+    if (!$mapped && !empty($u['name'])) $mapped = $target['n:' . strtolower(trim((string) $u['name']))] ?? null;
+    if ($mapped) $map[(string) $u['id']] = $mapped;
+  }
+  return $map;
+}
+function lf_migration_remap_company(array $c, array $map): array {
+  $fields = ['ownerId'];
+  foreach ($fields as $field) if (!empty($c[$field])) {
+    if (isset($map[$c[$field]])) $c[$field] = $map[$c[$field]];
+    else { $c['migration']['unmatchedOwnerId'] = $c[$field]; unset($c[$field]); }
+  }
+  if (!empty($c['pipeline']['assignmentEmployeeId'])) {
+    $old = (string) $c['pipeline']['assignmentEmployeeId'];
+    if (isset($map[$old])) $c['pipeline']['assignmentEmployeeId'] = $map[$old];
+    else { $c['migration']['unmatchedAssignmentEmployeeId'] = $old; unset($c['pipeline']['assignmentEmployeeId']); }
+  }
+  return $c;
+}
+function lf_migration_input($input): array {
+  $in = is_string($input) ? json_decode($input, true) : $input;
+  if (is_array($in) && is_object($in['companies'] ?? null)) $in['companies'] = get_object_vars($in['companies']);
+  if (!is_array($in) || !is_array($in['companies'] ?? null)) throw new HttpFail('This is not a Comet HQ migration file.');
+  if (($in['meta']['format'] ?? '') !== 'comet-hq-migration' || (int) ($in['meta']['schema'] ?? 0) < 2) throw new HttpFail('This file is an old backup. Use Backup & restore for old files, or export a new migration package.');
+  return $in;
+}
+function lf_migration_rows(array $in): array {
+  $rows = [];
+  foreach ($in['companies'] as $id => $c) {
+    if (!is_array($c) || empty($c['id'])) { if (is_array($c) && $id) $c['id'] = (string) $id; else continue; }
+    $match = lf_company_get((string) $c['id']); $by = $match ? 'record ID' : null;
+    if (!$match) { $dup = lf_find_duplicate($c); if ($dup) { $match = $dup['match']; $by = $dup['by']; } }
+    $rows[] = ['incoming' => $c, 'match' => $match, 'by' => $by];
+  }
+  return $rows;
+}
+function lf_migration_preview($input): array {
+  $in = lf_migration_input($input); $map = lf_migration_user_map($in); $rows = lf_migration_rows($in); $new = $update = 0; $sample = [];
+  foreach ($rows as $r) { if ($r['match']) $update++; else $new++; if (count($sample) < 20) $sample[] = ['name' => $r['incoming']['name'] ?? 'Unnamed', 'action' => $r['match'] ? 'update' : 'add', 'matchedBy' => $r['by']]; }
+  $teamTotal = count((array) ($in['team'] ?? []));
+  return ['ok' => true, 'meta' => $in['meta'] ?? [], 'counts' => ['incoming' => count($rows), 'new' => $new, 'updates' => $update, 'jobs' => count((array) ($in['jobs'] ?? [])), 'team' => $teamTotal, 'teamMatched' => count($map), 'teamNeedsMapping' => max(0, $teamTotal - count($map))], 'sample' => $sample];
+}
+/** Merge a migration package. The target database is backed up first and its API keys/settings are preserved. */
+function lf_migration_import($input): array {
+  $in = lf_migration_input($input); $map = lf_migration_user_map($in); $rows = lf_migration_rows($in); lf_backup('pre-migration');
+  $pdo = db(); $pdo->exec('BEGIN IMMEDIATE'); $added = 0; $updated = 0; $jobs = 0;
+  try {
+    foreach ($rows as $r) {
+      $c = lf_migration_remap_company($r['incoming'], $map); $target = $r['match'];
+      if ($target) { $c = array_replace_recursive($target, $c); $c['id'] = $target['id']; $updated++; }
+      else { while (lf_company_get((string) $c['id'])) $c['id'] = lf_new_id('cmp'); $added++; }
+      lf_company_put($c);
+    }
+    foreach ((array) ($in['jobs'] ?? []) as $j) if (is_array($j) && !empty($j['id']) && !in_array($j['status'] ?? '', ['queued', 'running'], true)) {
+      $pdo->prepare('INSERT OR REPLACE INTO lf_jobs(id,status,data,created_at,updated_at) VALUES(?,?,?,?,?)')->execute([$j['id'], $j['status'] ?? 'done', lf_json($j), $j['createdAt'] ?? lf_now_iso(), lf_now_iso()]); $jobs++;
+    }
+    foreach (['searches', 'duplicates'] as $k) {
+      $old = (array) lf_kv_get($k, []); $incoming = is_array($in[$k] ?? null) ? $in[$k] : [];
+      lf_kv_set($k, array_slice(array_merge($incoming, $old), 0, $k === 'duplicates' ? 2000 : 500));
+    }
+    $pdo->exec('COMMIT');
+  } catch (Throwable $e) { $pdo->exec('ROLLBACK'); throw $e; }
+  lf_settings(true);
+  return ['added' => $added, 'updated' => $updated, 'jobs' => $jobs, 'backup' => 'pre-migration'];
+}
 function lf_backup_dir(): string { $d = dataDir() . '/backups'; if (!is_dir($d)) @mkdir($d, 0700, true); return $d; }
 function lf_backup(string $kind = 'manual'): string {
   $name = 'canvass-backup-' . gmdate('Y-m-d\TH-i-s') . '-' . substr(bin2hex(random_bytes(2)), 0, 3) . '-' . $kind . '.json';

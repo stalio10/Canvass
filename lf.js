@@ -463,6 +463,7 @@ V['lf-reports'] = async (box, alive) => {
    <section class="card"><div class="card-h"><span class="ms" style="color:var(--accent)">backup</span><h2>Backup &amp; restore</h2></div>
     <p class="hint" style="margin:-6px 0 12px">A backup is made on the server every day (the last 14 are kept). API keys are never in a backup. You can also restore a backup from the <b>Windows version (v1.0)</b> here to move your leads online.</p>
     <div class="lf-actions"><button class="btn filled rp" id="bkDl"><span class="ms">download</span>Download backup</button><button class="btn tonal rp" id="bkNow"><span class="ms">save</span>Back up now</button>${admin() ? '<button class="btn outline rp" id="bkUp"><span class="ms">upload</span>Restore from file…</button><input type="file" id="bkUpF" accept=".json,application/json" hidden>' : ''}</div>
+    ${admin() ? '<hr style="border:0;border-top:1px solid var(--line);margin:16px 0"><h3 style="margin:0 0 4px">Move data between Comet HQ copies</h3><p class="hint" style="margin:0 0 10px">Migration merges businesses, audits, statuses, assignments, notes, searches and history into this app. It never exports API keys or passwords. A safety backup is created before importing.</p><div class="lf-actions"><button class="btn filled rp" id="migDl"><span class="ms">download</span>Export migration file</button><button class="btn outline rp" id="migUp"><span class="ms">upload</span>Preview import…</button><input type="file" id="migUpF" accept=".json,application/json" hidden></div><p class="hint" id="migNote"></p>' : ''}
     <details class="lfx" style="margin-top:14px"><summary><span class="ms">inventory_2</span>Backups on the server (${bk.backups.length})<span class="ms chev">expand_more</span></summary><div class="in">${bk.backups.length ? `<table class="lf-mini"><tbody>${bk.backups.slice(0, 20).map(b => `<tr><td>${esc(b.name.replace('canvass-backup-', '').replace('.json', ''))}</td><td style="white-space:nowrap">${Math.max(1, Math.round(b.size / 1024))} KB</td><td style="text-align:right">${admin() ? `<button class="btn text sm" data-rs="${esc(b.name)}">Restore</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="hint" style="margin:0">None yet.</p>'}</div></details></section>
   </div>
   ${ov ? `<section class="card" style="margin-top:16px"><div class="card-h"><span class="ms" style="color:var(--accent)">groups</span><h2>Lead assignment overview</h2><span class="grow"></span><span class="sub">Admin view · ${ov.rows.length} active assignments</span></div><div class="lf-counts" style="margin-bottom:12px">${Object.entries(ov.counts).map(([k,v]) => `<span class="pill"><b>${v}</b> ${esc(LEAD_STATUS[{picked:'picked',in_progress:'inProgress',converted:'converted',sold_out:'soldOut'}[k] || 'all']?.[0] || k)}</span>`).join('')}</div><div style="overflow-x:auto"><table class="lf-mini"><thead><tr><th>Business</th><th>Assigned to</th><th>Status</th><th>Picked at</th><th>Admin action</th></tr></thead><tbody>${ov.rows.length ? ov.rows.map(r => `<tr><td><b>${esc(r.businessName)}</b></td><td>${esc(r.employeeName)}</td><td>${esc(LEAD_STATUS[{picked:'picked',in_progress:'inProgress',converted:'converted',sold_out:'soldOut'}[r.status] || 'all']?.[0] || r.status)}</td><td>${esc(fmtDT(r.pickedAt))}</td><td><button class="btn text sm" data-lfoview="${esc(r.businessId)}">View</button></td></tr>`).join('') : '<tr><td colspan="5" class="hint">No active assignments yet.</td></tr>'}</tbody></table></div></section>` : ''}
@@ -486,6 +487,21 @@ V['lf-reports'] = async (box, alive) => {
     } catch (e) { fail(e); }
   };
   $('#bkDl').onclick = () => download('api.php?a=lf_backup_download');
+  if ($('#migDl')) $('#migDl').onclick = () => download('api.php?a=lf_migration_export');
+  if ($('#migUp')) {
+    $('#migUp').onclick = () => $('#migUpF').click();
+    $('#migUpF').onchange = async e => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      let data; try { data = JSON.parse(await f.text()); } catch { return oops('That file is not valid JSON.'); }
+      if (data?.meta?.format !== 'comet-hq-migration') return oops('That is not a Comet HQ migration file. Use Export migration file on the other app.');
+      try {
+        const p = await api('lf_migration_preview', data); const c = p.counts || {};
+        $('#migNote').textContent = `${c.incoming || 0} businesses found: ${c.new || 0} new, ${c.updates || 0} matched for update, ${c.jobs || 0} search jobs. Team members matched: ${c.teamMatched || 0}/${c.team || 0}.`;
+        if (!await confirmBox('Merge this migration?', `${c.new || 0} new businesses will be added and ${c.updates || 0} existing businesses will be updated. A safety backup will be made first. Existing API keys and settings will stay on this server. Unmatched team assignments will be flagged for reassignment.`, 'Merge data', true)) return;
+        const r = await api('lf_migration_import', data); ok(`Migration complete: ${r.added} added, ${r.updated} updated${r.addedToPipeline ? `, ${r.addedToPipeline} sent to the pipeline` : ''}.`); LF.refreshDash(); LF.loadNames(); sync(true, true); render.full = true; render();
+      } catch (x) { fail(x); }
+    };
+  }
   $('#bkNow').onclick = async () => { try { await api('lf_backup_save', {}); ok('Backup saved on the server.'); render.full = true; render(); } catch (e) { fail(e); } };
   const restoreDone = r => { ok(`Restored ${r.restored} businesses${r.addedToPipeline ? `, ${r.addedToPipeline} added to the pipeline` : ''}.`); LF.refreshDash(); LF.loadNames(); sync(true, true); render.full = true; render(); };
   if ($('#bkUp')) {

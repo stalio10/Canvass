@@ -145,6 +145,13 @@ test('backups exclude API keys, restore round-trips and keeps this server’s ke
   eq(lf_restore(json_encode($ex)), 1); eq(lf_settings()['googlePlacesKey'], 'MINE', 'restore keeps this server’s key');
   throws(fn() => lf_restore('{"nope":1}'), '/Not a Canvass/');
 });
+test('migration preview and merge preserve Telescope records without replacing the destination', function () {
+  reset_db();
+  $c = lf_new_record(['name' => 'Migration Bakery', 'city' => 'Dubai', 'google' => ['placeId' => 'migration-place-1'], 'pipeline' => ['inPipeline' => true, 'stage' => 'claimed']]);
+  lf_company_put($c); $pkg = lf_migration_export(); lf_company_remove($c['id']);
+  $p = lf_migration_preview($pkg); eq($p['counts']['new'], 1); eq($p['counts']['updates'], 0);
+  $r = lf_migration_import($pkg); eq($r['added'], 1); eq($r['updated'], 0); ok_((bool) lf_company_get($c['id']));
+});
 test('a v1.0 (Windows app) backup imports, and its pipeline leads join the Canvass pipeline once', function () {
   reset_db();
   $v1 = ['meta' => ['schema' => 1], 'settings' => ['eligibilityYears' => 5, 'budget' => ['enabled' => true, 'placesMonthlyLimit' => 900, 'placesDailyLimit' => 50]], 'companies' => [

@@ -250,6 +250,9 @@ function lf_dispatch(string $a, array $u, array $b): array {
       if (($_GET['format'] ?? '') === 'csv') lf_send_file(lf_to_csv($t), 'text/csv; charset=utf-8', 'canvass-' . preg_replace('/[^a-z-]/', '', $ds) . '-' . gmdate('Y-m-d') . '.csv');
       return $t;
     }
+    case 'lf_migration_export': lf_send_file(json_encode(lf_migration_export(), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'application/json', 'comet-hq-migration-' . gmdate('Y-m-d') . '.json');
+    case 'lf_migration_preview': lf_admin($u); return lf_migration_preview($b);
+    case 'lf_migration_import': lf_admin($u); $r = lf_migration_import($b); $r['addedToPipeline'] = lf_sync_pipeline($by); return $r;
     case 'lf_backup_download': lf_send_file(json_encode(lf_state_export(), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'application/json', 'canvass-backup-' . gmdate('Y-m-d') . '.json');
     case 'lf_backup_save': return ['created' => lf_backup('manual')];
     case 'lf_backups': return ['backups' => lf_list_backups()];

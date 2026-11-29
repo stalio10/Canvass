@@ -74,7 +74,7 @@ if ($method === 'POST' && ($_SERVER['HTTP_X_CANVASS'] ?? '') !== '1') bad('Bad r
 if (str_starts_with($a, 'lf_')) {                                    // Lead Finder
   require_once __DIR__ . '/lib/lf/api.php';
   $u = me();
-  if ($method !== 'POST' && !in_array($a, ['lf_health', 'lf_settings', 'lf_dashboard', 'lf_companies', 'lf_company', 'lf_jobs', 'lf_job', 'lf_history', 'lf_usage', 'lf_export', 'lf_backup_download', 'lf_backups', 'lf_schedules', 'lf_lead_history', 'lf_lead_overview', 'lf_filter_options', 'lf_filter_prefs', 'lf_trash'], true)) bad('Use POST for that.', 405);
+  if ($method !== 'POST' && !in_array($a, ['lf_health', 'lf_settings', 'lf_dashboard', 'lf_companies', 'lf_company', 'lf_jobs', 'lf_job', 'lf_history', 'lf_usage', 'lf_export', 'lf_migration_export', 'lf_backup_download', 'lf_backups', 'lf_schedules', 'lf_lead_history', 'lf_lead_overview', 'lf_filter_options', 'lf_filter_prefs', 'lf_trash'], true)) bad('Use POST for that.', 405);
   lf_install_http_hooks();
   out(lf_dispatch($a, $u, $method === 'POST' ? body() : []));
 }
